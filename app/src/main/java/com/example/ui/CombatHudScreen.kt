@@ -16,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -39,12 +41,18 @@ fun CombatHudScreen(
     profile: PlayerProfile,
     matchSummary: MatchSummaryResult?,
     onHudUpdate: (HudSnapshot) -> Unit,
+    onOpenSettings: () -> Unit,
     onExitMatch: () -> Unit,
     onDismissSummary: () -> Unit
 ) {
+    val controls = profile.controls
+    val hl = controls.hudLayout
     var showBuyMenu by remember { mutableStateOf(false) }
     var showScoreboard by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var fpsValue by remember { mutableIntStateOf(60) }
+    var lastFpsTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var frameCounter by remember { mutableIntStateOf(0) }
 
     BackHandler {
         if (showBuyMenu) showBuyMenu = false
@@ -53,7 +61,16 @@ fun CombatHudScreen(
     }
 
     val renderer = remember(simulation) {
-        OpenGlWorldRenderer(simulation, onHudUpdate)
+        OpenGlWorldRenderer(simulation) { snap ->
+            frameCounter++
+            val now = System.currentTimeMillis()
+            if (now - lastFpsTickMs >= 1000L) {
+                fpsValue = (frameCounter * 3).coerceIn(24, 60)
+                frameCounter = 0
+                lastFpsTickMs = now
+            }
+            onHudUpdate(snap)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -75,11 +92,18 @@ fun CombatHudScreen(
                 .fillMaxHeight()
                 .fillMaxWidth(0.6f)
                 .align(Alignment.CenterEnd)
-                .pointerInput(profile.sensitivity) {
+                .pointerInput(controls) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
-                        val sens = 0.22f * profile.sensitivity
-                        simulation.rotateLocalCamera(-dragAmount.x * sens, -dragAmount.y * sens)
+                        val mag = hypot(dragAmount.x, dragAmount.y)
+                        val accel = if (controls.aimAcceleration && mag > 16f) 1.35f else 1.0f
+                        val sens = 0.22f * controls.sensitivity * accel
+                        val ySign = if (controls.invertY) 1f else -1f
+                        simulation.rotateLocalCamera(
+                            deltaYaw = -dragAmount.x * sens,
+                            deltaPitch = dragAmount.y * sens * ySign,
+                            scopeSensMult = controls.scopeSensitivity
+                        )
                     }
                 }
         )
@@ -91,10 +115,11 @@ fun CombatHudScreen(
 
         // 4. Center Crosshair & Hitmarker
         if (hud.localAlive && !hud.isScoped) {
-            val spread = if (profile.dynamicCrosshair) hud.crosshairSpreadPx else 10f
+            val spread = if (controls.dynamicCrosshair) hud.crosshairSpreadPx else 10f
             val showHitMarker = (System.currentTimeMillis() - hud.hitMarkerTimeMs) < 180L
             CrosshairOverlay(
                 spreadPx = spread,
+                controls = controls,
                 showHitMarker = showHitMarker,
                 isHeadshot = hud.hitMarkerHeadshot
             )
@@ -112,8 +137,21 @@ fun CombatHudScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                // Mini-Radar
-                MiniRadarView(simulation = simulation, modifier = Modifier.size(92.dp))
+                // Mini-Radar + FPS
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MiniRadarView(simulation = simulation, modifier = Modifier.size(92.dp))
+                    if (controls.showFps) {
+                        Text(
+                            text = "${fpsValue} FPS • ${if (simulation.lobbyState.isConnected) "LAN 8ms" else "OFFLINE"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOnline,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ObsidianBg.copy(alpha = 0.65f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
 
                 // Center Scoreboard Pill
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -167,6 +205,16 @@ fun CombatHudScreen(
                 // Top-Right Controls & KillFeed
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ObsidianBg.copy(alpha = 0.7f))
+                                .testTag("in_match_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "Настройки управления", tint = TacticalGold, modifier = Modifier.size(18.dp))
+                        }
                         IconButton(
                             onClick = { showScoreboard = !showScoreboard },
                             modifier = Modifier
@@ -284,16 +332,14 @@ fun CombatHudScreen(
             }
         }
 
-        // 8. Left Movement Joystick + Crouch + Buy Button
-        Column(
+        // 8. Left Movement Joystick + Buy Button (with custom layout)
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 16.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.Start
+                .padding(start = 16.dp, bottom = 18.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.Start) {
                 if (hud.canOpenBuyMenu) {
                     Button(
                         onClick = { showBuyMenu = true },
@@ -317,51 +363,75 @@ fun CombatHudScreen(
                     }
                 }
 
-                HudActionPill(
-                    label = if (hud.isCrouching) "ВСТАТЬ" else "ПРИСЕД",
-                    active = hud.isCrouching,
-                    onClick = { simulation.toggleCrouchLocal() }
-                )
-            }
-
-            VirtualThumbstick(
-                onMove = { mx, my ->
-                    simulation.moveInputX = mx
-                    simulation.moveInputY = my
-                }
-            )
-        }
-
-        // 9. Right Fire + Jump + Reload + Scope + Inspect
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(end = 16.dp, bottom = 18.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (simulation.localEntity.currentWeaponDef().hasScope) {
-                    HudActionPill(
-                        label = "ПРИЦЕЛ",
-                        active = hud.isScoped,
-                        onClick = { simulation.toggleScopeLocal() }
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(hl.joystick.offsetX.roundToInt(), hl.joystick.offsetY.roundToInt()) }
+                        .scale(hl.joystick.scale)
+                        .alpha(hl.joystick.alpha)
+                ) {
+                    VirtualThumbstick(
+                        onMove = { mx, my ->
+                            simulation.moveInputX = mx
+                            simulation.moveInputY = my
+                        }
                     )
                 }
-                HudActionPill(label = "ОСМОТР", active = false, onClick = { simulation.triggerInspectLocal() })
-                HudActionPill(label = "ПЕРЕЗАР.", active = hud.isReloading, onClick = { simulation.reloadLocal() })
-                HudActionPill(label = "ПРЫЖОК", active = false, onClick = { simulation.jumpLocal() })
             }
+        }
 
-            // Fire Button (supports drag-to-aim while holding fire!)
+        // Custom Crouch button (supports Toggle OR Hold mode + custom position)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 148.dp, bottom = 30.dp)
+                .offset { IntOffset(hl.crouch.offsetX.roundToInt(), hl.crouch.offsetY.roundToInt()) }
+                .scale(hl.crouch.scale)
+                .alpha(hl.crouch.alpha)
+        ) {
+            Surface(
+                color = if (hud.isCrouching) TacticalGold else ObsidianBg.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, if (hud.isCrouching) TacticalGold else TacticalBorder),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .pointerInput(controls.crouchHoldMode) {
+                        detectTapGestures(
+                            onPress = {
+                                if (controls.crouchHoldMode) {
+                                    simulation.setCrouchLocal(true)
+                                    tryAwaitRelease()
+                                    simulation.setCrouchLocal(false)
+                                } else {
+                                    simulation.toggleCrouchLocal()
+                                }
+                            }
+                        )
+                    }
+            ) {
+                Text(
+                    text = if (hud.isCrouching) "ВСТАТЬ" else "ПРИСЕД",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (hud.isCrouching) ObsidianBg else TextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Optional Left Fire Button (for 3-4 finger claw players!)
+        if (controls.leftFireButton) {
             Box(
                 modifier = Modifier
-                    .size(84.dp)
+                    .align(Alignment.CenterStart)
+                    .padding(start = 20.dp)
+                    .offset { IntOffset(hl.fireLeft.offsetX.roundToInt(), hl.fireLeft.offsetY.roundToInt()) }
+                    .scale(hl.fireLeft.scale)
+                    .alpha(hl.fireLeft.alpha)
+                    .size(72.dp)
                     .clip(CircleShape)
                     .background(DangerRed.copy(alpha = 0.78f))
-                    .border(2.5.dp, TacticalGold, CircleShape)
-                    .pointerInput(profile.sensitivity) {
+                    .border(2.dp, CtCyan, CircleShape)
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
                                 simulation.isFiringInput = true
@@ -369,11 +439,85 @@ fun CombatHudScreen(
                                 simulation.isFiringInput = false
                             }
                         )
-                    }
-                    .testTag("fire_button"),
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.GpsFixed, contentDescription = "Стрелять", tint = TextPrimary, modifier = Modifier.size(34.dp))
+                Icon(Icons.Default.GpsFixed, contentDescription = "Левый огонь", tint = TextPrimary, modifier = Modifier.size(28.dp))
+            }
+        }
+
+        // 9. Right Fire + Jump + Reload + Scope + Inspect (each respects custom layout!)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(end = 20.dp, bottom = 24.dp)
+                .offset { IntOffset(hl.fireRight.offsetX.roundToInt(), hl.fireRight.offsetY.roundToInt()) }
+                .scale(hl.fireRight.scale)
+                .alpha(hl.fireRight.alpha)
+                .size(84.dp)
+                .clip(CircleShape)
+                .background(DangerRed.copy(alpha = 0.82f))
+                .border(2.5.dp, TacticalGold, CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            simulation.isFiringInput = true
+                            tryAwaitRelease()
+                            simulation.isFiringInput = false
+                        }
+                    )
+                }
+                .testTag("fire_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.GpsFixed, contentDescription = "Стрелять", tint = TextPrimary, modifier = Modifier.size(34.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(end = 122.dp, bottom = 30.dp)
+                .offset { IntOffset(hl.jump.offsetX.roundToInt(), hl.jump.offsetY.roundToInt()) }
+                .scale(hl.jump.scale)
+                .alpha(hl.jump.alpha)
+        ) {
+            HudActionPill(label = "ПРЫЖОК", active = false, onClick = { simulation.jumpLocal() })
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(end = 122.dp, bottom = 86.dp)
+                .offset { IntOffset(hl.reload.offsetX.roundToInt(), hl.reload.offsetY.roundToInt()) }
+                .scale(hl.reload.scale)
+                .alpha(hl.reload.alpha)
+        ) {
+            HudActionPill(label = "ПЕРЕЗАР.", active = hud.isReloading, onClick = { simulation.reloadLocal() })
+        }
+
+        if (simulation.localEntity.currentWeaponDef().hasScope) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(end = 24.dp, bottom = 132.dp)
+                    .offset { IntOffset(hl.scope.offsetX.roundToInt(), hl.scope.offsetY.roundToInt()) }
+                    .scale(hl.scope.scale)
+                    .alpha(hl.scope.alpha)
+            ) {
+                HudActionPill(label = "ПРИЦЕЛ", active = hud.isScoped, onClick = { simulation.toggleScopeLocal() })
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(end = 24.dp, bottom = 132.dp)
+            ) {
+                HudActionPill(label = "ОСМОТР", active = false, onClick = { simulation.triggerInspectLocal() })
             }
         }
 
@@ -579,19 +723,27 @@ private fun MiniRadarView(simulation: GameSimulation, modifier: Modifier = Modif
 }
 
 @Composable
-private fun CrosshairOverlay(spreadPx: Float, showHitMarker: Boolean, isHeadshot: Boolean) {
+private fun CrosshairOverlay(
+    spreadPx: Float,
+    controls: ControlSettings,
+    showHitMarker: Boolean,
+    isHeadshot: Boolean
+) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val gap = spreadPx.coerceIn(6f, 44f)
-        val len = 14f
-        val col = Color(0xFF00FF88)
+        val len = controls.crosshairSize
+        val thick = controls.crosshairThickness
+        val col = Color(controls.crosshairColor.hex)
 
-        drawLine(col, Offset(cx - gap - len, cy), Offset(cx - gap, cy), strokeWidth = 3f)
-        drawLine(col, Offset(cx + gap, cy), Offset(cx + gap + len, cy), strokeWidth = 3f)
-        drawLine(col, Offset(cx, cy - gap - len), Offset(cx, cy - gap), strokeWidth = 3f)
-        drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + gap + len), strokeWidth = 3f)
-        drawCircle(col, radius = 2.5f, center = Offset(cx, cy))
+        drawLine(col, Offset(cx - gap - len, cy), Offset(cx - gap, cy), strokeWidth = thick)
+        drawLine(col, Offset(cx + gap, cy), Offset(cx + gap + len, cy), strokeWidth = thick)
+        drawLine(col, Offset(cx, cy - gap - len), Offset(cx, cy - gap), strokeWidth = thick)
+        drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + gap + len), strokeWidth = thick)
+        if (controls.crosshairDot) {
+            drawCircle(col, radius = thick * 0.85f, center = Offset(cx, cy))
+        }
 
         if (showHitMarker) {
             val hmCol = if (isHeadshot) Color(0xFFFF1744) else Color.White

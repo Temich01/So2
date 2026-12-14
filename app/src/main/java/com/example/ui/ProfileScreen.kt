@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,7 +26,8 @@ import java.util.Locale
 fun ProfileScreen(
     profile: PlayerProfile,
     onUpdateNickname: (String) -> Unit,
-    onUpdateSettings: (Float?, Boolean?, Boolean?, Boolean?) -> Unit
+    onUpdateSettings: (Float?, Boolean?, Boolean?, Boolean?) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var editingName by remember { mutableStateOf(false) }
     var nameInput by remember(profile.nickname) { mutableStateOf(profile.nickname) }
@@ -166,6 +168,15 @@ fun ProfileScreen(
                     }
                     SettingSwitchRow("Динамический прицел", profile.dynamicCrosshair) {
                         onUpdateSettings(null, null, null, it)
+                    }
+                    Button(
+                        onClick = onOpenSettings,
+                        colors = ButtonDefaults.buttonColors(containerColor = TacticalGold, contentColor = ObsidianBg),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("НАСТРОЙКА КНОПОК, ПРИЦЕЛА И ГРАФИКИ")
                     }
                 }
             }

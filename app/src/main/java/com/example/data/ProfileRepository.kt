@@ -103,10 +103,7 @@ class ProfileRepository(private val context: Context) {
         root.put("totalHeadshots", p.totalHeadshots)
         root.put("bombsPlanted", p.bombsPlanted)
         root.put("bombsDefused", p.bombsDefused)
-        root.put("sensitivity", p.sensitivity.toDouble())
-        root.put("soundEnabled", p.soundEnabled)
-        root.put("hapticsEnabled", p.hapticsEnabled)
-        root.put("dynamicCrosshair", p.dynamicCrosshair)
+        root.put("controls", encodeControls(p.controls))
 
         val skinsArr = JSONArray()
         p.ownedSkins.forEach { s ->
@@ -141,6 +138,88 @@ class ProfileRepository(private val context: Context) {
         }
         root.put("history", histArr)
         return root.toString()
+    }
+
+    private fun encodeBtn(b: HudButtonConfig): JSONObject = JSONObject().apply {
+        put("ox", b.offsetX.toDouble())
+        put("oy", b.offsetY.toDouble())
+        put("sc", b.scale.toDouble())
+        put("al", b.alpha.toDouble())
+    }
+
+    private fun decodeBtn(o: JSONObject?): HudButtonConfig {
+        if (o == null) return HudButtonConfig()
+        return HudButtonConfig(
+            offsetX = o.optDouble("ox", 0.0).toFloat(),
+            offsetY = o.optDouble("oy", 0.0).toFloat(),
+            scale = o.optDouble("sc", 1.0).toFloat(),
+            alpha = o.optDouble("al", 0.85).toFloat()
+        )
+    }
+
+    private fun encodeControls(c: ControlSettings): JSONObject = JSONObject().apply {
+        put("sensitivity", c.sensitivity.toDouble())
+        put("scopeSensitivity", c.scopeSensitivity.toDouble())
+        put("aimAcceleration", c.aimAcceleration)
+        put("invertY", c.invertY)
+        put("leftFireButton", c.leftFireButton)
+        put("crouchHoldMode", c.crouchHoldMode)
+        put("combatLandscapeLock", c.combatLandscapeLock)
+        put("showFps", c.showFps)
+        put("crosshairColor", c.crosshairColor.name)
+        put("crosshairSize", c.crosshairSize.toDouble())
+        put("crosshairThickness", c.crosshairThickness.toDouble())
+        put("crosshairDot", c.crosshairDot)
+        put("dynamicCrosshair", c.dynamicCrosshair)
+        put("soundEnabled", c.soundEnabled)
+        put("hapticsEnabled", c.hapticsEnabled)
+        put("hudLayout", JSONObject().apply {
+            put("joystick", encodeBtn(c.hudLayout.joystick))
+            put("fireRight", encodeBtn(c.hudLayout.fireRight))
+            put("fireLeft", encodeBtn(c.hudLayout.fireLeft))
+            put("jump", encodeBtn(c.hudLayout.jump))
+            put("crouch", encodeBtn(c.hudLayout.crouch))
+            put("reload", encodeBtn(c.hudLayout.reload))
+            put("scope", encodeBtn(c.hudLayout.scope))
+        })
+    }
+
+    private fun decodeControls(root: JSONObject): ControlSettings {
+        val c = root.optJSONObject("controls") ?: return ControlSettings(
+            sensitivity = root.optDouble("sensitivity", 1.0).toFloat(),
+            soundEnabled = root.optBoolean("soundEnabled", true),
+            hapticsEnabled = root.optBoolean("hapticsEnabled", true),
+            dynamicCrosshair = root.optBoolean("dynamicCrosshair", true)
+        )
+        val hl = c.optJSONObject("hudLayout")
+        return ControlSettings(
+            sensitivity = c.optDouble("sensitivity", 1.0).toFloat(),
+            scopeSensitivity = c.optDouble("scopeSensitivity", 0.55).toFloat(),
+            aimAcceleration = c.optBoolean("aimAcceleration", true),
+            invertY = c.optBoolean("invertY", false),
+            leftFireButton = c.optBoolean("leftFireButton", false),
+            crouchHoldMode = c.optBoolean("crouchHoldMode", false),
+            combatLandscapeLock = c.optBoolean("combatLandscapeLock", false),
+            showFps = c.optBoolean("showFps", true),
+            crosshairColor = runCatching {
+                CrosshairColorPreset.valueOf(c.optString("crosshairColor", CrosshairColorPreset.GREEN.name))
+            }.getOrDefault(CrosshairColorPreset.GREEN),
+            crosshairSize = c.optDouble("crosshairSize", 14.0).toFloat(),
+            crosshairThickness = c.optDouble("crosshairThickness", 3.0).toFloat(),
+            crosshairDot = c.optBoolean("crosshairDot", true),
+            dynamicCrosshair = c.optBoolean("dynamicCrosshair", true),
+            soundEnabled = c.optBoolean("soundEnabled", true),
+            hapticsEnabled = c.optBoolean("hapticsEnabled", true),
+            hudLayout = HudLayoutConfig(
+                joystick = decodeBtn(hl?.optJSONObject("joystick")),
+                fireRight = decodeBtn(hl?.optJSONObject("fireRight")),
+                fireLeft = decodeBtn(hl?.optJSONObject("fireLeft")),
+                jump = decodeBtn(hl?.optJSONObject("jump")),
+                crouch = decodeBtn(hl?.optJSONObject("crouch")),
+                reload = decodeBtn(hl?.optJSONObject("reload")),
+                scope = decodeBtn(hl?.optJSONObject("scope"))
+            )
+        )
     }
 
     private fun decodeProfile(raw: String): PlayerProfile {
@@ -207,10 +286,7 @@ class ProfileRepository(private val context: Context) {
             ownedSkins = skinsList,
             equippedSkins = eqMap,
             history = histList,
-            sensitivity = root.optDouble("sensitivity", 1.0).toFloat(),
-            soundEnabled = root.optBoolean("soundEnabled", true),
-            hapticsEnabled = root.optBoolean("hapticsEnabled", true),
-            dynamicCrosshair = root.optBoolean("dynamicCrosshair", true)
+            controls = decodeControls(root)
         )
     }
 }

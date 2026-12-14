@@ -81,6 +81,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _matchSummary = MutableStateFlow<MatchSummaryResult?>(null)
     val matchSummary: StateFlow<MatchSummaryResult?> = _matchSummary.asStateFlow()
 
+    private val _showSettings = MutableStateFlow(false)
+    val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
+
+    private val _showHudEditor = MutableStateFlow(false)
+    val showHudEditor: StateFlow<Boolean> = _showHudEditor.asStateFlow()
+
     init {
         viewModelScope.launch {
             repo.ensureInitialized()
@@ -358,21 +364,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openSettings() {
+        _showSettings.value = true
+    }
+
+    fun closeSettings() {
+        _showSettings.value = false
+    }
+
+    fun openHudEditor() {
+        _showHudEditor.value = true
+    }
+
+    fun closeHudEditor() {
+        _showHudEditor.value = false
+    }
+
+    fun updateControls(transform: (ControlSettings) -> ControlSettings) {
+        viewModelScope.launch {
+            repo.updateProfile { p ->
+                p.copy(controls = transform(p.controls))
+            }
+        }
+    }
+
+    fun resetControls() {
+        viewModelScope.launch {
+            repo.updateProfile { p ->
+                p.copy(controls = ControlSettings())
+            }
+        }
+    }
+
     fun updateSettings(
         sensitivity: Float? = null,
         soundEnabled: Boolean? = null,
         hapticsEnabled: Boolean? = null,
         dynamicCrosshair: Boolean? = null
     ) {
-        viewModelScope.launch {
-            repo.updateProfile { p ->
-                p.copy(
-                    sensitivity = sensitivity ?: p.sensitivity,
-                    soundEnabled = soundEnabled ?: p.soundEnabled,
-                    hapticsEnabled = hapticsEnabled ?: p.hapticsEnabled,
-                    dynamicCrosshair = dynamicCrosshair ?: p.dynamicCrosshair
-                )
-            }
+        updateControls { c ->
+            c.copy(
+                sensitivity = sensitivity ?: c.sensitivity,
+                soundEnabled = soundEnabled ?: c.soundEnabled,
+                hapticsEnabled = hapticsEnabled ?: c.hapticsEnabled,
+                dynamicCrosshair = dynamicCrosshair ?: c.dynamicCrosshair
+            )
         }
     }
 

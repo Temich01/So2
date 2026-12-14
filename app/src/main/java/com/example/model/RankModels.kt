@@ -57,6 +57,50 @@ data class MatchHistoryEntry(
     val timestamp: Long
 )
 
+enum class CrosshairColorPreset(val labelRu: String, val hex: Long) {
+    GREEN("Зелёный", 0xFF00FF88),
+    CYAN("Голубой", 0xFF00E5FF),
+    YELLOW("Жёлтый", 0xFFFFD54F),
+    RED("Красный", 0xFFFF3B4E),
+    WHITE("Белый", 0xFFFFFFFF)
+}
+
+data class HudButtonConfig(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1.0f,
+    val alpha: Float = 0.85f
+)
+
+data class HudLayoutConfig(
+    val joystick: HudButtonConfig = HudButtonConfig(),
+    val fireRight: HudButtonConfig = HudButtonConfig(),
+    val fireLeft: HudButtonConfig = HudButtonConfig(),
+    val jump: HudButtonConfig = HudButtonConfig(),
+    val crouch: HudButtonConfig = HudButtonConfig(),
+    val reload: HudButtonConfig = HudButtonConfig(),
+    val scope: HudButtonConfig = HudButtonConfig()
+)
+
+data class ControlSettings(
+    val sensitivity: Float = 1.0f,
+    val scopeSensitivity: Float = 0.55f,
+    val aimAcceleration: Boolean = true,
+    val invertY: Boolean = false,
+    val leftFireButton: Boolean = false,
+    val crouchHoldMode: Boolean = false,
+    val combatLandscapeLock: Boolean = false,
+    val showFps: Boolean = true,
+    val crosshairColor: CrosshairColorPreset = CrosshairColorPreset.GREEN,
+    val crosshairSize: Float = 14f,
+    val crosshairThickness: Float = 3f,
+    val crosshairDot: Boolean = true,
+    val dynamicCrosshair: Boolean = true,
+    val soundEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val hudLayout: HudLayoutConfig = HudLayoutConfig()
+)
+
 data class PlayerProfile(
     val playerId: String = "local_player",
     val nickname: String = "Operative_01",
@@ -76,11 +120,13 @@ data class PlayerProfile(
     val ownedSkins: List<OwnedSkin> = emptyList(),
     val equippedSkins: Map<String, String> = emptyMap(), // weaponId -> skinId
     val history: List<MatchHistoryEntry> = emptyList(),
-    val sensitivity: Float = 1.0f,
-    val soundEnabled: Boolean = true,
-    val hapticsEnabled: Boolean = true,
-    val dynamicCrosshair: Boolean = true
+    val controls: ControlSettings = ControlSettings()
 ) {
+    val sensitivity: Float get() = controls.sensitivity
+    val soundEnabled: Boolean get() = controls.soundEnabled
+    val hapticsEnabled: Boolean get() = controls.hapticsEnabled
+    val dynamicCrosshair: Boolean get() = controls.dynamicCrosshair
+
     val mmRank: RankTier get() = RankCatalog.rankForMmr(mmMmr)
     val alliesRank: RankTier get() = RankCatalog.rankForMmr(alliesMmr)
     val kdRatio: Float get() = if (totalDeaths == 0) totalKills.toFloat() else totalKills.toFloat() / totalDeaths

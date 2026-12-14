@@ -989,9 +989,9 @@ class GameSimulation(
         onMatchFinished(buildHudSnapshot(winner))
     }
 
-    fun rotateLocalCamera(deltaYaw: Float, deltaPitch: Float) {
+    fun rotateLocalCamera(deltaYaw: Float, deltaPitch: Float, scopeSensMult: Float = 0.55f) {
         val p = localEntity
-        val sensMult = if (p.isScoped) 0.45f else 1f
+        val sensMult = if (p.isScoped) scopeSensMult else 1f
         p.yaw = (p.yaw + deltaYaw * sensMult) % 360f
         p.pitch = (p.pitch + deltaPitch * sensMult).coerceIn(-75f, 75f)
     }
@@ -1006,6 +1006,10 @@ class GameSimulation(
 
     fun toggleCrouchLocal() {
         localEntity.isCrouching = !localEntity.isCrouching
+    }
+
+    fun setCrouchLocal(crouch: Boolean) {
+        localEntity.isCrouching = crouch
     }
 
     fun toggleScopeLocal() {

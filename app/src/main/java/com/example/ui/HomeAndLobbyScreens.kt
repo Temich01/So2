@@ -31,7 +31,8 @@ import com.example.ui.theme.*
 @Composable
 fun TopProfileBar(
     profile: PlayerProfile,
-    onRankClick: () -> Unit
+    onRankClick: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     Surface(
         color = TacticalSurface,
@@ -83,7 +84,7 @@ fun TopProfileBar(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurrencyPill(
                     amount = profile.silver.toString(),
                     color = SilverCurrency,
@@ -94,6 +95,16 @@ fun TopProfileBar(
                     color = GoldCurrency,
                     label = "G"
                 )
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(TacticalSurfaceVariant)
+                        .testTag("top_settings_button")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = TacticalGold, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
