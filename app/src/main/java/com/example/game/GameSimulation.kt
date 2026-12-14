@@ -36,6 +36,12 @@ data class KillFeedEntry(
     val createdAtMs: Long
 )
 
+enum class SpectatorCameraMode(val labelRu: String) {
+    FIRST_PERSON("1-е лицо"),
+    THIRD_PERSON("3-е лицо"),
+    FREE_CAM("Свободная")
+}
+
 data class BulletTracer(
     val x1: Float,
     val y1: Float,
@@ -43,6 +49,14 @@ data class BulletTracer(
     val x2: Float,
     val y2: Float,
     val z2: Float,
+    val colorRgb: Int,
+    val expiresAtMs: Long
+)
+
+data class ImpactSpark(
+    val x: Float,
+    val y: Float,
+    val z: Float,
     val colorRgb: Int,
     val expiresAtMs: Long
 )
@@ -198,11 +212,25 @@ data class HudSnapshot(
     val scoreboard: List<CombatEntitySnapshot> = emptyList(),
     val localTeam: TeamSide = TeamSide.CT,
     val localAlive: Boolean = true,
+    val localYaw: Float = 0f,
     val localKills: Int = 0,
     val localDeaths: Int = 0,
     val localHeadshots: Int = 0,
     val plantsByLocal: Int = 0,
     val defusesByLocal: Int = 0,
+    val isSpectating: Boolean = false,
+    val spectatorMode: SpectatorCameraMode = SpectatorCameraMode.FIRST_PERSON,
+    val spectatedId: String? = null,
+    val spectatedName: String = "",
+    val spectatedTeam: TeamSide = TeamSide.CT,
+    val spectatedHp: Int = 0,
+    val spectatedArmor: Int = 0,
+    val spectatedWeapon: String = "",
+    val spectatedAmmo: String = "",
+    val spectatedKills: Int = 0,
+    val spectatedDeaths: Int = 0,
+    val spectatorCount: Int = 0,
+    val recentShooterIds: Set<String> = emptySet(),
     val matchWon: Boolean? = null
 )
 
@@ -229,6 +257,7 @@ class GameSimulation(
     val map: TacticalMap = MapFactory.buildMap(lobbyState.map)
     val entities = CopyOnWriteArrayList<CombatEntity>()
     val tracers = CopyOnWriteArrayList<BulletTracer>()
+    val sparks = CopyOnWriteArrayList<ImpactSpark>()
     val killFeed = CopyOnWriteArrayList<KillFeedEntry>()
     private val botAiStates = mutableMapOf<String, BotAiState>()
 
@@ -252,6 +281,17 @@ class GameSimulation(
     private var localPlantsCount: Int = 0
     private var localDefusesCount: Int = 0
     private var matchResultReported = false
+
+    // Spectator state
+    @Volatile var spectatorMode: SpectatorCameraMode = SpectatorCameraMode.FIRST_PERSON
+    @Volatile var spectatedEntityId: String? = null
+    @Volatile var freeCamX: Float = 0f
+    @Volatile var freeCamY: Float = 8f
+    @Volatile var freeCamZ: Float = -14f
+    @Volatile var freeCamYaw: Float = 0f
+    @Volatile var freeCamPitch: Float = -22f
+    @Volatile var orbitYawOffset: Float = 0f
+    @Volatile var orbitPitchOffset: Float = 16f
 
     // Local Player Input State
     @Volatile var moveInputX: Float = 0f
@@ -309,6 +349,11 @@ class GameSimulation(
         tList.forEachIndexed { idx, e ->
             val sp = map.tSpawns[idx % map.tSpawns.size]
             resetEntityForRound(e, sp, resetEconomy)
+        }
+        entities.filter { it.team == TeamSide.SPECTATOR }.forEach { spec ->
+            spec.alive = false
+            spec.hp = 0f
+            spec.hasBomb = false
         }
 
         // Assign C4 bomb to first alive T (prefer human or bot)
@@ -396,8 +441,9 @@ class GameSimulation(
         val dt = dtRaw.coerceIn(0.001f, 0.05f)
         val nowMs = System.currentTimeMillis()
 
-        // Clean expired tracers & killfeed
+        // Clean expired tracers, sparks & killfeed
         tracers.removeAll { it.expiresAtMs < nowMs }
+        sparks.removeAll { it.expiresAtMs < nowMs }
         killFeed.removeAll { nowMs - it.createdAtMs > 6000L }
 
         if (lobbyState.isHost || !lobbyState.isConnected) {
@@ -424,8 +470,8 @@ class GameSimulation(
             if (nowMs - e.lastShotMs > 280L) {
                 e.sprayShots = 0
             }
-            // TDM Respawn
-            if (lobbyState.mode.respawnOnDeath && !e.alive && nowMs >= e.respawnAtMs) {
+            // TDM Respawn (never respawn spectators)
+            if (lobbyState.mode.respawnOnDeath && e.team != TeamSide.SPECTATOR && !e.alive && nowMs >= e.respawnAtMs) {
                 val sp = if (e.team == TeamSide.CT) map.ctSpawns.random() else map.tSpawns.random()
                 resetEntityForRound(e, sp, resetEconomy = false)
                 e.money = 16000
@@ -637,14 +683,33 @@ class GameSimulation(
 
     private fun updateLocalPlayerPhysics(dt: Float, nowMs: Long) {
         val p = localEntity
-        if (!p.alive) return
+        if (!p.alive) {
+            // Spectator Free-Cam flight movement using joystick
+            if (spectatorMode == SpectatorCameraMode.FREE_CAM && (abs(moveInputX) > 0.05f || abs(moveInputY) > 0.05f)) {
+                val yawRad = Math.toRadians(freeCamYaw.toDouble())
+                val pitchRad = Math.toRadians(freeCamPitch.toDouble())
+                val fwdX = (-sin(yawRad) * cos(pitchRad)).toFloat()
+                val fwdY = sin(pitchRad).toFloat()
+                val fwdZ = (cos(yawRad) * cos(pitchRad)).toFloat()
+                val rightX = -cos(yawRad).toFloat()
+                val rightZ = -sin(yawRad).toFloat()
+                val speed = 11.5f
+                freeCamX = (freeCamX + (fwdX * moveInputY + rightX * moveInputX) * speed * dt)
+                    .coerceIn(-map.halfSize - 4f, map.halfSize + 4f)
+                freeCamY = (freeCamY + fwdY * moveInputY * speed * dt).coerceIn(1.0f, 20f)
+                freeCamZ = (freeCamZ + (fwdZ * moveInputY + rightZ * moveInputX) * speed * dt)
+                    .coerceIn(-map.halfSize - 4f, map.halfSize + 4f)
+            }
+            return
+        }
 
-        // Gravity / jump
-        if (p.y > 0f || p.vy != 0f) {
+        // Gravity / jump / crate climbing
+        val floorY = map.groundHeightAt(p.x, p.z, p.y)
+        if (p.y > floorY || p.vy != 0f) {
             p.vy -= 18f * dt
             p.y += p.vy * dt
-            if (p.y <= 0f) {
-                p.y = 0f
+            if (p.y <= floorY) {
+                p.y = floorY
                 p.vy = 0f
             }
         }
@@ -654,8 +719,8 @@ class GameSimulation(
             val rad = Math.toRadians(p.yaw.toDouble())
             val forwardX = -sin(rad).toFloat()
             val forwardZ = cos(rad).toFloat()
-            val rightX = cos(rad).toFloat()
-            val rightZ = sin(rad).toFloat()
+            val rightX = -cos(rad).toFloat()
+            val rightZ = -sin(rad).toFloat()
 
             val dirX = forwardX * moveInputY + rightX * moveInputX
             val dirZ = forwardZ * moveInputY + rightZ * moveInputX
@@ -663,7 +728,12 @@ class GameSimulation(
 
             val baseSpeed = if (p.isCrouching) 2.5f else if (p.isScoped) 2.7f else 5.0f
             val speed = baseSpeed * p.currentWeaponDef().moveSpeedMult
-            val (nx, nz) = map.resolveMovement(p.x, p.z, p.x + (dirX / len) * speed * dt, p.z + (dirZ / len) * speed * dt)
+            val (nx, nz) = map.resolveMovement(
+                p.x, p.z,
+                p.x + (dirX / len) * speed * dt,
+                p.z + (dirZ / len) * speed * dt,
+                currentY = p.y
+            )
             p.vx = (nx - p.x) / max(0.001f, dt)
             p.vz = (nz - p.z) / max(0.001f, dt)
             p.x = nx
@@ -825,6 +895,15 @@ class GameSimulation(
                 z2 = endZ,
                 colorRgb = if (shooter.team == TeamSide.CT) 0x80D8FF else 0xFFD180,
                 expiresAtMs = nowMs + 95L
+            )
+        )
+        sparks.add(
+            ImpactSpark(
+                x = endX - dx * 0.06f,
+                y = endY - dy * 0.06f,
+                z = endZ - dz * 0.06f,
+                colorRgb = if (hitTarget != null) 0xFF3D57 else 0xFFE082,
+                expiresAtMs = nowMs + 140L
             )
         )
 
@@ -989,8 +1068,71 @@ class GameSimulation(
         onMatchFinished(buildHudSnapshot(winner))
     }
 
+    fun isLocalSpectating(): Boolean = localEntity.team == TeamSide.SPECTATOR || !localEntity.alive
+
+    fun getSpectatableEntities(): List<CombatEntity> {
+        val aliveFighters = entities.filter {
+            it.alive && (it.team == TeamSide.CT || it.team == TeamSide.T) && !it.isLocal
+        }
+        val sameTeam = aliveFighters.filter { it.team == localEntity.team }
+        return if (sameTeam.isNotEmpty()) sameTeam else aliveFighters
+    }
+
+    fun getSpectatedEntity(): CombatEntity? {
+        val candidates = getSpectatableEntities()
+        if (candidates.isEmpty()) return null
+        val cur = candidates.firstOrNull { it.id == spectatedEntityId }
+        if (cur != null) return cur
+        spectatedEntityId = candidates.first().id
+        return candidates.first()
+    }
+
+    fun cycleSpectatorTarget(delta: Int) {
+        val candidates = getSpectatableEntities()
+        if (candidates.isEmpty()) return
+        val curIdx = candidates.indexOfFirst { it.id == spectatedEntityId }.let { if (it < 0) 0 else it }
+        val nextIdx = (curIdx + delta + candidates.size) % candidates.size
+        spectatedEntityId = candidates[nextIdx].id
+    }
+
+    fun cycleSpectatorMode() {
+        val modes = SpectatorCameraMode.entries
+        val next = modes[(spectatorMode.ordinal + 1) % modes.size]
+        if (next == SpectatorCameraMode.FREE_CAM) {
+            val target = getSpectatedEntity()
+            if (target != null) {
+                freeCamX = target.x
+                freeCamY = target.y + 3.2f
+                freeCamZ = target.z
+                freeCamYaw = target.yaw
+                freeCamPitch = -18f
+            } else {
+                freeCamX = 0f
+                freeCamY = 8f
+                freeCamZ = -14f
+                freeCamYaw = 0f
+                freeCamPitch = -22f
+            }
+        }
+        spectatorMode = next
+    }
+
     fun rotateLocalCamera(deltaYaw: Float, deltaPitch: Float, scopeSensMult: Float = 0.55f) {
         val p = localEntity
+        if (!p.alive) {
+            when (spectatorMode) {
+                SpectatorCameraMode.FREE_CAM -> {
+                    freeCamYaw = (freeCamYaw + deltaYaw) % 360f
+                    freeCamPitch = (freeCamPitch + deltaPitch).coerceIn(-80f, 80f)
+                }
+                SpectatorCameraMode.THIRD_PERSON -> {
+                    orbitYawOffset = (orbitYawOffset + deltaYaw) % 360f
+                    orbitPitchOffset = (orbitPitchOffset - deltaPitch).coerceIn(-10f, 55f)
+                }
+                SpectatorCameraMode.FIRST_PERSON -> Unit
+            }
+            return
+        }
         val sensMult = if (p.isScoped) scopeSensMult else 1f
         p.yaw = (p.yaw + deltaYaw * sensMult) % 360f
         p.pitch = (p.pitch + deltaPitch * sensMult).coerceIn(-75f, 75f)
@@ -998,7 +1140,8 @@ class GameSimulation(
 
     fun jumpLocal() {
         val p = localEntity
-        if (p.alive && p.y <= 0.01f) {
+        val floorY = map.groundHeightAt(p.x, p.z, p.y)
+        if (p.alive && p.y <= floorY + 0.05f) {
             p.vy = 6.2f
             p.isCrouching = false
         }
@@ -1093,6 +1236,11 @@ class GameSimulation(
         val skin = p.currentSkin()
         val speed = hypot(p.vx, p.vz)
         val spread = 8f + (speed * 2.5f) + (p.recoilKickPitch * 3.5f)
+        val spectating = isLocalSpectating()
+        val specTarget = if (spectating) getSpectatedEntity() else null
+        val specCount = entities.count { it.team == TeamSide.SPECTATOR || !it.alive }
+        val recentShooters = entities.filter { it.alive && (nowMs - it.lastShotMs) < 1200L }.map { it.id }.toSet()
+
         return HudSnapshot(
             roundNumber = roundNumber,
             scoreCt = scoreCt,
@@ -1118,7 +1266,7 @@ class GameSimulation(
             hasBomb = p.hasBomb,
             canPlantBomb = canLocalPlant(),
             canDefuseBomb = canLocalDefuse(),
-            canOpenBuyMenu = canOpenBuyMenu(),
+            canOpenBuyMenu = canOpenBuyMenu() && p.team != TeamSide.SPECTATOR,
             bombState = bombState,
             bombTimerSec = ((bombExplodeAtMs - nowMs) / 1000L).toInt().coerceAtLeast(0),
             plantProgress = p.plantProgress,
@@ -1142,12 +1290,26 @@ class GameSimulation(
             },
             localTeam = p.team,
             localAlive = p.alive,
+            localYaw = p.yaw,
             localKills = p.kills,
             localDeaths = p.deaths,
             localHeadshots = p.headshots,
             plantsByLocal = localPlantsCount,
             defusesByLocal = localDefusesCount,
-            matchWon = winnerOverride?.let { it == p.team }
+            isSpectating = spectating,
+            spectatorMode = spectatorMode,
+            spectatedId = specTarget?.id,
+            spectatedName = specTarget?.nickname ?: "Свободная камера",
+            spectatedTeam = specTarget?.team ?: TeamSide.SPECTATOR,
+            spectatedHp = specTarget?.hp?.toInt() ?: 0,
+            spectatedArmor = specTarget?.armor?.toInt() ?: 0,
+            spectatedWeapon = specTarget?.currentWeaponDef()?.name ?: "",
+            spectatedAmmo = if (specTarget != null && specTarget.activeSlot != 2) "${specTarget.magAmmo}/${specTarget.reserveAmmo}" else "",
+            spectatedKills = specTarget?.kills ?: 0,
+            spectatedDeaths = specTarget?.deaths ?: 0,
+            spectatorCount = specCount,
+            recentShooterIds = recentShooters,
+            matchWon = if (p.team == TeamSide.SPECTATOR) null else winnerOverride?.let { it == p.team }
         )
     }
 

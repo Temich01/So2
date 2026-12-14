@@ -307,6 +307,7 @@ class LanMultiplayerManager(private val context: Context) {
         val maxPerTeam = state.mode.maxPerTeam
         val ctHumans = humans.filter { it.team == TeamSide.CT }.take(maxPerTeam)
         val tHumans = humans.filter { it.team == TeamSide.T }.take(maxPerTeam)
+        val specHumans = humans.filter { it.team == TeamSide.SPECTATOR }
 
         val botNamesCt = listOf("Alpha_AI", "Vanguard_AI", "Specter_AI", "Frost_AI", "Falcon_AI")
         val botNamesT = listOf("Viper_AI", "Kobra_AI", "Nomad_AI", "Phantom_AI", "Razor_AI")
@@ -338,6 +339,7 @@ class LanMultiplayerManager(private val context: Context) {
                 )
             )
         }
+        result.addAll(specHumans)
         return result
     }
 
@@ -415,10 +417,12 @@ class LanMultiplayerManager(private val context: Context) {
                         val humanCtCount = st.members.count { !it.isBot && it.team == TeamSide.CT }
                         val humanTCount = st.members.count { !it.isBot && it.team == TeamSide.T }
                         val assignedTeam = when {
+                            prefTeam == TeamSide.SPECTATOR -> TeamSide.SPECTATOR
                             prefTeam == TeamSide.CT && humanCtCount < st.mode.maxPerTeam -> TeamSide.CT
                             prefTeam == TeamSide.T && humanTCount < st.mode.maxPerTeam -> TeamSide.T
                             humanTCount < st.mode.maxPerTeam -> TeamSide.T
-                            else -> TeamSide.CT
+                            humanCtCount < st.mode.maxPerTeam -> TeamSide.CT
+                            else -> TeamSide.SPECTATOR
                         }
                         val newMember = LobbyMember(
                             id = memberId,

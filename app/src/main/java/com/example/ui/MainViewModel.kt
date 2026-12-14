@@ -223,6 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleMatchCompleted(room: LobbyRoomState, hud: HudSnapshot) {
+        if (hud.localTeam == TeamSide.SPECTATOR) return
         val won = hud.matchWon == true
         val cur = profile.value
         val mmrBefore = if (room.mode.isAllies) cur.alliesMmr else cur.mmMmr

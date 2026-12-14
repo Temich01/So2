@@ -220,16 +220,22 @@ fun HomePlayScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SideChoiceChip(
-                                label = "CT (Спецназ)",
+                                label = "CT",
                                 selected = selectedSide == TeamSide.CT,
                                 accent = CtCyan,
                                 onClick = { onSelectSide(TeamSide.CT) }
                             )
                             SideChoiceChip(
-                                label = "T (Террористы)",
+                                label = "T",
                                 selected = selectedSide == TeamSide.T,
                                 accent = TerroristCrimson,
                                 onClick = { onSelectSide(TeamSide.T) }
+                            )
+                            SideChoiceChip(
+                                label = "Набл.",
+                                selected = selectedSide == TeamSide.SPECTATOR,
+                                accent = TacticalGold,
+                                onClick = { onSelectSide(TeamSide.SPECTATOR) }
                             )
                         }
                     }
@@ -691,20 +697,27 @@ fun LanLobbyScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(
                                 onClick = { onSwitchTeam(TeamSide.CT) },
                                 colors = ButtonDefaults.buttonColors(containerColor = CtDark, contentColor = CtCyan),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("В КОМАНДУ CT")
+                                Text("В CT", maxLines = 1)
                             }
                             Button(
                                 onClick = { onSwitchTeam(TeamSide.T) },
                                 colors = ButtonDefaults.buttonColors(containerColor = TerroristDark, contentColor = TerroristCrimson),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("В КОМАНДУ T")
+                                Text("В T", maxLines = 1)
+                            }
+                            Button(
+                                onClick = { onSwitchTeam(TeamSide.SPECTATOR) },
+                                colors = ButtonDefaults.buttonColors(containerColor = TacticalSurface, contentColor = TacticalGold),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("НАБЛ.", maxLines = 1)
                             }
                         }
                     }
@@ -737,6 +750,45 @@ fun LanLobbyScreen(
                         localPlayerId = profile.playerId,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            // Spectators Card
+            item {
+                val spectators = lobbyState.members.filter { it.team == TeamSide.SPECTATOR }
+                Surface(
+                    color = TacticalSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, TacticalGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "НАБЛЮДАТЕЛИ (${spectators.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TacticalGold
+                        )
+                        if (spectators.isEmpty()) {
+                            Text(
+                                text = "Нет наблюдателей — нажмите «НАБЛ.» чтобы смотреть матч",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextMuted
+                            )
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                spectators.forEach { sp ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(TacticalSurfaceVariant)
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(sp.nickname, style = MaterialTheme.typography.labelLarge, color = TacticalGold)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

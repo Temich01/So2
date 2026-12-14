@@ -62,19 +62,41 @@ class TacticalMap(
     val id: GameMapId,
     val halfSize: Float,
     val boxes: List<MapBox>,
+    val skylineBoxes: List<MapBox>,
     val siteA: BombSiteZone,
     val siteB: BombSiteZone,
     val ctSpawns: List<SpawnLocation>,
     val tSpawns: List<SpawnLocation>,
     val waypoints: List<WaypointNode>
 ) {
-    fun resolveMovement(curX: Float, curZ: Float, nextX: Float, nextZ: Float, radius: Float = 0.42f): Pair<Float, Float> {
+    fun groundHeightAt(x: Float, z: Float, currentY: Float, radius: Float = 0.35f): Float {
+        var highest = 0f
+        for (b in boxes) {
+            if (b.material == MaterialKind.SITE_MARKER) continue
+            if (b.maxY <= currentY + 0.32f &&
+                x + radius > b.minX && x - radius < b.maxX &&
+                z + radius > b.minZ && z - radius < b.maxZ
+            ) {
+                if (b.maxY > highest) highest = b.maxY
+            }
+        }
+        return highest
+    }
+
+    fun resolveMovement(
+        curX: Float,
+        curZ: Float,
+        nextX: Float,
+        nextZ: Float,
+        currentY: Float = 0f,
+        radius: Float = 0.42f
+    ): Pair<Float, Float> {
         var rx = nextX.coerceIn(-halfSize + radius + 0.6f, halfSize - radius - 0.6f)
         var rz = curZ.coerceIn(-halfSize + radius + 0.6f, halfSize - radius - 0.6f)
 
-        // Slide X first
+        // Slide X first (ignore boxes beneath our feet or high overhead)
         for (b in boxes) {
-            if (b.minY > 1.7f || b.maxY < 0.2f || b.material == MaterialKind.SITE_MARKER) continue
+            if (b.minY > currentY + 1.7f || b.maxY <= currentY + 0.25f || b.material == MaterialKind.SITE_MARKER) continue
             if (rx + radius > b.minX && rx - radius < b.maxX && rz + radius > b.minZ && rz - radius < b.maxZ) {
                 rx = curX
                 break
@@ -84,7 +106,7 @@ class TacticalMap(
         // Slide Z next
         var candidateZ = nextZ.coerceIn(-halfSize + radius + 0.6f, halfSize - radius - 0.6f)
         for (b in boxes) {
-            if (b.minY > 1.7f || b.maxY < 0.2f || b.material == MaterialKind.SITE_MARKER) continue
+            if (b.minY > currentY + 1.7f || b.maxY <= currentY + 0.25f || b.material == MaterialKind.SITE_MARKER) continue
             if (rx + radius > b.minX && rx - radius < b.maxX && candidateZ + radius > b.minZ && candidateZ - radius < b.maxZ) {
                 candidateZ = curZ
                 break
@@ -311,10 +333,32 @@ object MapFactory {
             WaypointNode(13, 14f, 16f, "T", listOf(10, 12))
         )
 
+        // Distant Skyline Silhouettes outside arena walls for depth
+        val skyline = mutableListOf<MapBox>()
+        val farCol1 = when (mapId) {
+            GameMapId.SANDSTONE -> 0xB8986E
+            GameMapId.PROVINCE -> 0x8C7E6A
+            GameMapId.RUST -> 0x454D57
+        }
+        val farCol2 = when (mapId) {
+            GameMapId.SANDSTONE -> 0x9C7D56
+            GameMapId.PROVINCE -> 0x6D6355
+            GameMapId.RUST -> 0x353C45
+        }
+        skyline.add(MapBox(-34f, 0f, -38f, -26f, 14f, -30f, MaterialKind.WALL, farCol1))
+        skyline.add(MapBox(-12f, 0f, -42f, -4f, 18f, -34f, MaterialKind.PILLAR, farCol2))
+        skyline.add(MapBox(16f, 0f, -40f, 26f, 12f, -31f, MaterialKind.WALL, farCol1))
+        skyline.add(MapBox(32f, 0f, -12f, 40f, 16f, -2f, MaterialKind.WALL, farCol2))
+        skyline.add(MapBox(30f, 0f, 22f, 39f, 11f, 31f, MaterialKind.WALL, farCol1))
+        skyline.add(MapBox(-24f, 0f, 32f, -14f, 15f, 40f, MaterialKind.WALL, farCol2))
+        skyline.add(MapBox(4f, 0f, 34f, 13f, 19f, 42f, MaterialKind.PILLAR, farCol1))
+        skyline.add(MapBox(-40f, 0f, 6f, -32f, 13f, 16f, MaterialKind.WALL, farCol2))
+
         return TacticalMap(
             id = mapId,
             halfSize = half,
             boxes = boxes,
+            skylineBoxes = skyline,
             siteA = siteA,
             siteB = siteB,
             ctSpawns = ctSpawns,

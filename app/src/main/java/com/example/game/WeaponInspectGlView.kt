@@ -45,7 +45,7 @@ class WeaponInspectRenderer(
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClearColor(0.06f, 0.08f, 0.12f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-        shader.beginFrame()
+        shader.beginFrame(0f, 0.15f, -1.15f, 0x0F141E, fogEnabled = false)
 
         if (autoRotate) {
             userYawOffset = (userYawOffset + 0.55f) % 360f
@@ -55,7 +55,7 @@ class WeaponInspectRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         // Pedestal disc
-        shader.drawBox(vpMatrix, null, 0f, -0.26f, 0.1f, 0.85f, 0.03f, 0.85f, 0x1A2130, 0x2B3548, 0xFFB300, checkerScale = 4f)
+        shader.drawBox(vpMatrix, null, 0f, -0.26f, 0.1f, 0.85f, 0.03f, 0.85f, 0x1A2130, 0x2B3548, 0xFFB300, metallic = 0.4f)
 
         Matrix.setIdentityM(modelMat, 0)
         Matrix.translateM(modelMat, 0, 0f, 0f, 0.1f)
@@ -92,7 +92,7 @@ fun Weapon3DInspectView(
                 change.consume()
                 renderer.autoRotate = false
                 renderer.userYawOffset += dragAmount.x * 0.6f
-                renderer.userPitchOffset = (renderer.userPitchOffset + dragAmount.y * 0.4f).coerceIn(-35f, 45f)
+                renderer.userPitchOffset = (renderer.userPitchOffset - dragAmount.y * 0.4f).coerceIn(-35f, 45f)
             }
         }
     )

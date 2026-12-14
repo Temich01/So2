@@ -14,6 +14,7 @@ enum class WeaponCategory(val labelRu: String) {
 enum class TeamSide(val labelRu: String, val shortRu: String) {
     CT("Спецназ", "CT"),
     T("Террористы", "T"),
+    SPECTATOR("Наблюдатель", "SPEC"),
     BOTH("Обе стороны", "ALL")
 }
 

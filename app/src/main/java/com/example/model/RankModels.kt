@@ -89,7 +89,7 @@ data class ControlSettings(
     val invertY: Boolean = false,
     val leftFireButton: Boolean = false,
     val crouchHoldMode: Boolean = false,
-    val combatLandscapeLock: Boolean = false,
+    val combatLandscapeLock: Boolean = true,
     val showFps: Boolean = true,
     val crosshairColor: CrosshairColorPreset = CrosshairColorPreset.GREEN,
     val crosshairSize: Float = 14f,
