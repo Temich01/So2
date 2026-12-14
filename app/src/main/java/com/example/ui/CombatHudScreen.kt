@@ -1,0 +1,902 @@
+package com.example.ui
+
+import android.opengl.GLSurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.game.*
+import com.example.model.*
+import com.example.ui.theme.*
+import kotlin.math.*
+
+@Composable
+fun CombatHudScreen(
+    simulation: GameSimulation,
+    hud: HudSnapshot,
+    profile: PlayerProfile,
+    matchSummary: MatchSummaryResult?,
+    onHudUpdate: (HudSnapshot) -> Unit,
+    onExitMatch: () -> Unit,
+    onDismissSummary: () -> Unit
+) {
+    var showBuyMenu by remember { mutableStateOf(false) }
+    var showScoreboard by remember { mutableStateOf(false) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (showBuyMenu) showBuyMenu = false
+        else if (showScoreboard) showScoreboard = false
+        else showExitConfirm = true
+    }
+
+    val renderer = remember(simulation) {
+        OpenGlWorldRenderer(simulation, onHudUpdate)
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        // 1. 3D OpenGL World Surface
+        AndroidView(
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(2)
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 2. Right-half Touch Look / Aim Area
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.6f)
+                .align(Alignment.CenterEnd)
+                .pointerInput(profile.sensitivity) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val sens = 0.22f * profile.sensitivity
+                        simulation.rotateLocalCamera(-dragAmount.x * sens, -dragAmount.y * sens)
+                    }
+                }
+        )
+
+        // 3. AWM Sniper Scope Overlay
+        if (hud.isScoped) {
+            SniperScopeOverlay()
+        }
+
+        // 4. Center Crosshair & Hitmarker
+        if (hud.localAlive && !hud.isScoped) {
+            val spread = if (profile.dynamicCrosshair) hud.crosshairSpreadPx else 10f
+            val showHitMarker = (System.currentTimeMillis() - hud.hitMarkerTimeMs) < 180L
+            CrosshairOverlay(
+                spreadPx = spread,
+                showHitMarker = showHitMarker,
+                isHeadshot = hud.hitMarkerHeadshot
+            )
+        }
+
+        // 5. Top HUD: Mini-Radar | Score & Timer | KillFeed
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                // Mini-Radar
+                MiniRadarView(simulation = simulation, modifier = Modifier.size(92.dp))
+
+                // Center Scoreboard Pill
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ObsidianBg.copy(alpha = 0.78f))
+                            .border(1.dp, TacticalBorder, RoundedCornerShape(8.dp))
+                            .clickable { showScoreboard = !showScoreboard }
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("${hud.scoreCt}", style = MaterialTheme.typography.headlineMedium, color = CtCyan)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (hud.bombState == BombState.PLANTED) {
+                                Text(
+                                    text = "C4 • ${hud.bombTimerSec}с",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DangerRed
+                                )
+                            } else {
+                                Text(
+                                    text = formatClock(hud.phaseTimeLeftSec),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                            }
+                            Text(
+                                text = "R${hud.roundNumber}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TacticalGold
+                            )
+                        }
+                        Text("${hud.scoreT}", style = MaterialTheme.typography.headlineMedium, color = TerroristCrimson)
+                    }
+
+                    if (hud.bannerText.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ObsidianBg.copy(alpha = 0.72f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(hud.bannerText, style = MaterialTheme.typography.labelSmall, color = TacticalGold)
+                        }
+                    }
+                }
+
+                // Top-Right Controls & KillFeed
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = { showScoreboard = !showScoreboard },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ObsidianBg.copy(alpha = 0.7f))
+                        ) {
+                            Icon(Icons.Default.Leaderboard, contentDescription = "Таблица счёта", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { showExitConfirm = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ObsidianBg.copy(alpha = 0.7f))
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Выйти из матча", tint = DangerRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    hud.killFeed.take(4).forEach { kf ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ObsidianBg.copy(alpha = 0.72f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                kf.killerName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (kf.killerTeam == TeamSide.CT) CtCyan else TerroristCrimson
+                            )
+                            Text(
+                                "[${kf.weaponName}${if (kf.headshot) " HS" else ""}]",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (kf.headshot) DangerRed else TextSecondary
+                            )
+                            Text(
+                                kf.victimName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (kf.victimTeam == TeamSide.CT) CtCyan else TerroristCrimson
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Spectator Banner if dead
+        if (!hud.localAlive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(y = (-60).dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ObsidianBg.copy(alpha = 0.85f))
+                    .border(1.dp, DangerRed, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = if (simulation.lobbyState.mode.respawnOnDeath) "ВОЗРОЖДЕНИЕ ЧЕРЕЗ 3 СЕК..." else "ВЫ УБИТЫ • ОЖИДАНИЕ РАУНДА",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DangerRed
+                )
+            }
+        }
+
+        // 7. Plant / Defuse Progress & Hold Buttons
+        if (hud.canPlantBomb || hud.canDefuseBomb) {
+            val isPlant = hud.canPlantBomb
+            val progress = if (isPlant) hud.plantProgress else hud.defuseProgress
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(y = 85.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (progress > 0.01f) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        color = if (isPlant) TerroristAmber else CtCyan,
+                        trackColor = ObsidianBg.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPlant) TerroristCrimson.copy(alpha = 0.88f) else CtDark.copy(alpha = 0.92f))
+                        .border(2.dp, if (isPlant) TacticalGold else CtCyan, RoundedCornerShape(10.dp))
+                        .pointerInput(isPlant) {
+                            detectTapGestures(
+                                onPress = {
+                                    if (isPlant) simulation.isPlantingInput = true else simulation.isDefusingInput = true
+                                    tryAwaitRelease()
+                                    simulation.isPlantingInput = false
+                                    simulation.isDefusingInput = false
+                                }
+                            )
+                        }
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = if (isPlant) "УСТАНОВИТЬ БОМБУ (УДЕРЖ.)" else "ОБЕЗВРЕДИТЬ C4 (УДЕРЖ.)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary
+                    )
+                }
+            }
+        }
+
+        // 8. Left Movement Joystick + Crouch + Buy Button
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 16.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hud.canOpenBuyMenu) {
+                    Button(
+                        onClick = { showBuyMenu = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = TacticalGold, contentColor = ObsidianBg),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("open_buy_menu_button")
+                    ) {
+                        Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("ЗАКУПКА $${hud.money}", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ObsidianBg.copy(alpha = 0.7f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("$${hud.money}", style = MaterialTheme.typography.labelLarge, color = EmeraldOnline)
+                    }
+                }
+
+                HudActionPill(
+                    label = if (hud.isCrouching) "ВСТАТЬ" else "ПРИСЕД",
+                    active = hud.isCrouching,
+                    onClick = { simulation.toggleCrouchLocal() }
+                )
+            }
+
+            VirtualThumbstick(
+                onMove = { mx, my ->
+                    simulation.moveInputX = mx
+                    simulation.moveInputY = my
+                }
+            )
+        }
+
+        // 9. Right Fire + Jump + Reload + Scope + Inspect
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(end = 16.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (simulation.localEntity.currentWeaponDef().hasScope) {
+                    HudActionPill(
+                        label = "ПРИЦЕЛ",
+                        active = hud.isScoped,
+                        onClick = { simulation.toggleScopeLocal() }
+                    )
+                }
+                HudActionPill(label = "ОСМОТР", active = false, onClick = { simulation.triggerInspectLocal() })
+                HudActionPill(label = "ПЕРЕЗАР.", active = hud.isReloading, onClick = { simulation.reloadLocal() })
+                HudActionPill(label = "ПРЫЖОК", active = false, onClick = { simulation.jumpLocal() })
+            }
+
+            // Fire Button (supports drag-to-aim while holding fire!)
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(DangerRed.copy(alpha = 0.78f))
+                    .border(2.5.dp, TacticalGold, CircleShape)
+                    .pointerInput(profile.sensitivity) {
+                        detectTapGestures(
+                            onPress = {
+                                simulation.isFiringInput = true
+                                tryAwaitRelease()
+                                simulation.isFiringInput = false
+                            }
+                        )
+                    }
+                    .testTag("fire_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.GpsFixed, contentDescription = "Стрелять", tint = TextPrimary, modifier = Modifier.size(34.dp))
+            }
+        }
+
+        // 10. Bottom Center HP / Armor / Weapon Slots / Ammo
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            // Weapon Slot Switcher
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (hud.primaryWeaponName != null) {
+                    WeaponSlotChip(
+                        title = hud.primaryWeaponName,
+                        selected = hud.activeSlot == 0,
+                        onClick = { simulation.localEntity.switchSlot(0) }
+                    )
+                }
+                WeaponSlotChip(
+                    title = hud.secondaryWeaponName,
+                    selected = hud.activeSlot == 1,
+                    onClick = { simulation.localEntity.switchSlot(1) }
+                )
+                WeaponSlotChip(
+                    title = "Нож",
+                    selected = hud.activeSlot == 2,
+                    onClick = { simulation.localEntity.switchSlot(2) }
+                )
+            }
+
+            // HP + Ammo Bar
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ObsidianBg.copy(alpha = 0.82f))
+                    .border(1.dp, TacticalBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("HP ${hud.hp}", style = MaterialTheme.typography.titleMedium, color = if (hud.hp > 35) EmeraldOnline else DangerRed)
+                Text("БР ${hud.armor}", style = MaterialTheme.typography.labelLarge, color = CtCyan)
+                if (hud.activeSlot != 2) {
+                    Text(
+                        text = if (hud.isReloading) "ПЕРЕЗАР..." else "${hud.magAmmo} / ${hud.reserveAmmo}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TacticalGold
+                    )
+                }
+            }
+        }
+
+        // 11. Buy Menu Modal
+        if (showBuyMenu) {
+            BuyMenuOverlay(
+                simulation = simulation,
+                hud = hud,
+                onDismiss = { showBuyMenu = false }
+            )
+        }
+
+        // 12. Scoreboard Modal
+        if (showScoreboard) {
+            ScoreboardOverlay(
+                hud = hud,
+                onDismiss = { showScoreboard = false }
+            )
+        }
+
+        // 13. Exit Confirmation Dialog
+        if (showExitConfirm) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirm = false },
+                title = { Text("Выйти из матча?") },
+                text = { Text("Текущий прогресс матча будет потерян.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showExitConfirm = false
+                            onExitMatch()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                    ) { Text("ВЫЙТИ") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitConfirm = false }) { Text("ОТМЕНА") }
+                }
+            )
+        }
+
+        // 14. Post-Match Summary Dialog
+        if (matchSummary != null) {
+            MatchSummaryDialog(
+                summary = matchSummary,
+                onContinue = onDismissSummary
+            )
+        }
+    }
+}
+
+@Composable
+private fun VirtualThumbstick(onMove: (Float, Float) -> Unit) {
+    var knobOffset by remember { mutableStateOf(Offset.Zero) }
+    val maxRadiusPx = 95f
+
+    Box(
+        modifier = Modifier
+            .size(116.dp)
+            .clip(CircleShape)
+            .background(ObsidianBg.copy(alpha = 0.48f))
+            .border(1.5.dp, TextPrimary.copy(alpha = 0.35f), CircleShape)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        knobOffset = Offset.Zero
+                        onMove(0f, 0f)
+                    },
+                    onDragCancel = {
+                        knobOffset = Offset.Zero
+                        onMove(0f, 0f)
+                    }
+                ) { change, dragAmount ->
+                    change.consume()
+                    val candidate = knobOffset + dragAmount
+                    val len = hypot(candidate.x, candidate.y)
+                    knobOffset = if (len > maxRadiusPx) {
+                        Offset(candidate.x / len * maxRadiusPx, candidate.y / len * maxRadiusPx)
+                    } else candidate
+                    onMove((knobOffset.x / maxRadiusPx).coerceIn(-1f, 1f), (-knobOffset.y / maxRadiusPx).coerceIn(-1f, 1f))
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(TacticalGold.copy(alpha = 0.78f))
+        )
+    }
+}
+
+@Composable
+private fun MiniRadarView(simulation: GameSimulation, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(ObsidianBg.copy(alpha = 0.72f))
+            .border(1.dp, TacticalBorder, RoundedCornerShape(8.dp))
+    ) {
+        val half = simulation.map.halfSize
+        fun toRadar(wx: Float, wz: Float): Offset {
+            val nx = (wx + half) / (half * 2f)
+            val nz = (wz + half) / (half * 2f)
+            return Offset(nx * size.width, nz * size.height)
+        }
+
+        // Draw walls
+        simulation.map.boxes.forEach { b ->
+            if (b.material == MaterialKind.SITE_MARKER) {
+                val tl = toRadar(b.minX, b.minZ)
+                val br = toRadar(b.maxX, b.maxZ)
+                drawRect(
+                    color = TerroristAmber.copy(alpha = 0.35f),
+                    topLeft = tl,
+                    size = Size(br.x - tl.x, br.y - tl.y)
+                )
+            } else {
+                val tl = toRadar(b.minX, b.minZ)
+                val br = toRadar(b.maxX, b.maxZ)
+                drawRect(
+                    color = Color(0xFF455A64),
+                    topLeft = tl,
+                    size = Size(max(2f, br.x - tl.x), max(2f, br.y - tl.y))
+                )
+            }
+        }
+
+        // Bomb dot
+        if (simulation.bombState == BombState.PLANTED || simulation.bombState == BombState.DROPPED) {
+            drawCircle(
+                color = if (simulation.bombState == BombState.PLANTED) DangerRed else TacticalGold,
+                radius = 4.5f,
+                center = toRadar(simulation.bombX, simulation.bombZ)
+            )
+        }
+
+        // Teammates & local player
+        val localTeam = simulation.localEntity.team
+        simulation.entities.forEach { e ->
+            if (!e.alive) return@forEach
+            if (e.isLocal) {
+                drawCircle(color = EmeraldOnline, radius = 4.5f, center = toRadar(e.x, e.z))
+            } else if (e.team == localTeam) {
+                drawCircle(color = CtCyan, radius = 3.5f, center = toRadar(e.x, e.z))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrosshairOverlay(spreadPx: Float, showHitMarker: Boolean, isHeadshot: Boolean) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val gap = spreadPx.coerceIn(6f, 44f)
+        val len = 14f
+        val col = Color(0xFF00FF88)
+
+        drawLine(col, Offset(cx - gap - len, cy), Offset(cx - gap, cy), strokeWidth = 3f)
+        drawLine(col, Offset(cx + gap, cy), Offset(cx + gap + len, cy), strokeWidth = 3f)
+        drawLine(col, Offset(cx, cy - gap - len), Offset(cx, cy - gap), strokeWidth = 3f)
+        drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + gap + len), strokeWidth = 3f)
+        drawCircle(col, radius = 2.5f, center = Offset(cx, cy))
+
+        if (showHitMarker) {
+            val hmCol = if (isHeadshot) Color(0xFFFF1744) else Color.White
+            val d1 = 10f
+            val d2 = 24f
+            drawLine(hmCol, Offset(cx - d2, cy - d2), Offset(cx - d1, cy - d1), strokeWidth = 3.5f)
+            drawLine(hmCol, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), strokeWidth = 3.5f)
+            drawLine(hmCol, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), strokeWidth = 3.5f)
+            drawLine(hmCol, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), strokeWidth = 3.5f)
+        }
+    }
+}
+
+@Composable
+private fun SniperScopeOverlay() {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val radius = min(size.width, size.height) * 0.36f
+
+        // Black vignette ring
+        drawCircle(
+            color = Color.Black,
+            radius = max(size.width, size.height),
+            center = Offset(cx, cy),
+            style = Stroke(width = (max(size.width, size.height) - radius) * 2f)
+        )
+        drawCircle(color = Color.Black, radius = radius, center = Offset(cx, cy), style = Stroke(width = 6f))
+        drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx + radius, cy), strokeWidth = 2.5f)
+        drawLine(Color.Black, Offset(cx, cy - radius), Offset(cx, cy + radius), strokeWidth = 2.5f)
+        drawCircle(Color.Red, radius = 3.5f, center = Offset(cx, cy))
+    }
+}
+
+@Composable
+private fun HudActionPill(label: String, active: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = if (active) TacticalGold else ObsidianBg.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, if (active) TacticalGold else TacticalBorder),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable { onClick() }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) ObsidianBg else TextPrimary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun WeaponSlotChip(title: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = if (selected) TacticalGold.copy(alpha = 0.9f) else ObsidianBg.copy(alpha = 0.75f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, if (selected) TacticalGold else TacticalBorder),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) ObsidianBg else TextPrimary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun BuyMenuOverlay(
+    simulation: GameSimulation,
+    hud: HudSnapshot,
+    onDismiss: () -> Unit
+) {
+    val p = simulation.localEntity
+    val availableWeapons = WeaponCatalog.weapons.filter {
+        it.category != WeaponCategory.KNIFE && it.price > 0 && (it.side == TeamSide.BOTH || it.side == p.team)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg.copy(alpha = 0.88f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = TacticalSurface,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, TacticalGold),
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .fillMaxHeight(0.82f)
+                .clickable(enabled = false) {}
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("МАГАЗИН ОРУЖИЯ", style = MaterialTheme.typography.headlineMedium, color = TacticalGold)
+                    Text("$${hud.money}", style = MaterialTheme.typography.titleLarge, color = EmeraldOnline)
+                }
+
+                // Armor & Kit row
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { simulation.buyArmor(false) },
+                        enabled = hud.money >= 650 && hud.armor < 100,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Броня ($650)") }
+                    Button(
+                        onClick = { simulation.buyArmor(true) },
+                        enabled = hud.money >= 1000 && (!hud.hasHelmet || hud.armor < 100),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Броня+Шлем ($1000)") }
+                    if (p.team == TeamSide.CT) {
+                        Button(
+                            onClick = { simulation.buyDefuseKit() },
+                            enabled = hud.money >= 400 && !hud.hasDefuseKit,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Сапёр ($400)") }
+                    }
+                }
+
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    items(availableWeapons) { w ->
+                        val affordable = hud.money >= w.price
+                        Surface(
+                            color = TacticalSurfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (affordable) TacticalBorder else DangerRed.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = affordable) {
+                                    if (simulation.buyWeapon(w.id)) onDismiss()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(w.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(
+                                        "${w.category.labelRu} • Урон ${w.baseDamage.toInt()} • Патроны ${w.magSize}/${w.reserveAmmo}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Text(
+                                    "$${w.price}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (affordable) EmeraldOnline else DangerRed
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("ЗАКРЫТЬ")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScoreboardOverlay(hud: HudSnapshot, onDismiss: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg.copy(alpha = 0.85f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = TacticalSurface,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, TacticalBorder),
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clickable(enabled = false) {}
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ТАБЛИЦА СЧЁТА • ${hud.scoreCt} : ${hud.scoreT}", style = MaterialTheme.typography.titleLarge, color = TacticalGold)
+                hud.scoreboard.sortedByDescending { it.kills }.forEach { e ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(TacticalSurfaceVariant)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${e.team.shortRu} | ${e.nickname}${if (!e.alive) " [RIP]" else ""}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (e.team == TeamSide.CT) CtCyan else TerroristCrimson
+                        )
+                        Text(
+                            text = "K: ${e.kills}  D: ${e.deaths}  $${e.money}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("ЗАКРЫТЬ")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchSummaryDialog(summary: MatchSummaryResult, onContinue: () -> Unit) {
+    val rankBefore = RankCatalog.rankForMmr(summary.mmrBefore)
+    val rankAfter = RankCatalog.rankForMmr(summary.mmrAfter)
+    val delta = summary.mmrAfter - summary.mmrBefore
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg.copy(alpha = 0.92f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = TacticalSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(2.dp, if (summary.won) TacticalGold else DangerRed),
+            modifier = Modifier.fillMaxWidth(0.9f)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (summary.won) "ПОБЕДА!" else "ПОРАЖЕНИЕ",
+                    style = MaterialTheme.typography.displayLarge,
+                    color = if (summary.won) TacticalGold else DangerRed
+                )
+                Text(
+                    text = "${summary.mode.titleRu} • ${summary.map.title} (${summary.scoreCt}:${summary.scoreT})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextSecondary
+                )
+                Text(
+                    text = "Убийств: ${summary.kills} • Смертей: ${summary.deaths} • Хедшоты: ${summary.headshots}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextPrimary
+                )
+
+                if (summary.mode.isRanked) {
+                    Surface(
+                        color = TacticalSurfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            RankEmblem(rank = rankAfter, size = 44.dp, showLabel = true)
+                            Text(
+                                text = "MMR: ${summary.mmrAfter} (${if (delta >= 0) "+$delta" else "$delta"})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (delta >= 0) EmeraldOnline else DangerRed
+                            )
+                            if (rankAfter.index > rankBefore.index) {
+                                Text("ПОВЫШЕНИЕ ЗВАНИЯ!", style = MaterialTheme.typography.labelLarge, color = TacticalGold)
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("+${summary.silverEarned} Серебра", style = MaterialTheme.typography.titleMedium, color = SilverCurrency)
+                    if (summary.goldEarned > 0) {
+                        Text("+${summary.goldEarned} Голды", style = MaterialTheme.typography.titleMedium, color = GoldCurrency)
+                    }
+                    Text("+${summary.xpEarned} XP", style = MaterialTheme.typography.titleMedium, color = CtCyan)
+                }
+
+                Button(
+                    onClick = onContinue,
+                    colors = ButtonDefaults.buttonColors(containerColor = TacticalGold, contentColor = ObsidianBg),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text("В ГЛАВНОЕ МЕНЮ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+private fun formatClock(seconds: Int): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return "$m:${s.toString().padStart(2, '0')}"
+}

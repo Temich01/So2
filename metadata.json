@@ -1,0 +1,6 @@
+{
+  "name": "StrikeOps 2",
+  "description": "Тактический 3D шутер с локальным мультиплеером по Wi-Fi, умными ботами, режимами ММ и Союзники, закладкой бомбы, кейсами, скинами и сохраняемыми званиями.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
